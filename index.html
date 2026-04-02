@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shadow Siege - Wave Survival</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0a0a0f; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+canvas { display: block; }
+
+#ui-overlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 10;
+}
+
+#hud {
+  position: absolute; top: 20px; left: 20px; right: 20px;
+  display: flex; justify-content: space-between; align-items: flex-start;
+}
+
+#hud-left, #hud-right { display: flex; flex-direction: column; gap: 8px; }
+
+.hud-box {
+  background: rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 8px; padding: 8px 14px; color: #fff; font-size: 14px;
+  backdrop-filter: blur(4px);
+}
+
+#health-bar-outer {
+  width: 200px; height: 8px; background: rgba(255,255,255,0.1);
+  border-radius: 4px; overflow: hidden; margin-top: 4px;
+}
+#health-bar-inner {
+  height: 100%; background: linear-gradient(90deg, #ff4444, #ff8866);
+  border-radius: 4px; transition: width 0.3s;
+}
+
+#music-indicator {
+  position: absolute; bottom: 20px; left: 20px;
+  background: rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 8px; padding: 8px 14px; color: #aaa; font-size: 12px;
+  backdrop-filter: blur(4px); display: flex; align-items: center; gap: 8px;
+}
+
+#music-indicator .note { color: #7c6fe0; font-size: 16px; animation: pulse 1s infinite; }
+@keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+#start-screen, #game-over-screen, #victory-screen {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(5,5,10,0.95); z-index: 20; pointer-events: all;
+}
+
+#start-screen h1 {
+  font-size: 64px; color: #fff; letter-spacing: 6px;
+  text-shadow: 0 0 40px rgba(124,111,224,0.5);
+  margin-bottom: 8px;
+}
+
+#start-screen .subtitle {
+  color: #888; font-size: 18px; margin-bottom: 40px; letter-spacing: 2px;
+}
+
+.btn {
+  background: linear-gradient(135deg, #7c6fe0, #5a4fbf);
+  border: none; color: #fff; padding: 14px 40px; font-size: 18px;
+  border-radius: 8px; cursor: pointer; letter-spacing: 1px;
+  transition: transform 0.2s, box-shadow 0.2s; pointer-events: all;
+}
+.btn:hover { transform: scale(1.05); box-shadow: 0 0 30px rgba(124,111,224,0.4); }
+
+.controls-info {
+  color: #666; font-size: 13px; margin-top: 30px; text-align: center; line-height: 1.8;
+}
+
+#game-over-screen h1 { font-size: 48px; color: #ff4444; margin-bottom: 16px; }
+#game-over-screen .stats { color: #aaa; font-size: 16px; margin-bottom: 30px; }
+
+#victory-screen h1 {
+  font-size: 48px; color: #ffd700;
+  text-shadow: 0 0 40px rgba(255,215,0,0.5); margin-bottom: 16px;
+}
+#victory-screen .stats { color: #aaa; font-size: 16px; margin-bottom: 30px; }
+
+#wave-announce {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  font-size: 48px; color: #fff; letter-spacing: 4px; z-index: 15;
+  text-shadow: 0 0 30px rgba(124,111,224,0.6);
+  opacity: 0; pointer-events: none; transition: opacity 0.5s;
+}
+
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<canvas id="game-canvas"></canvas>
+
+<div id="ui-overlay">
+  <div id="hud" class="hidden">
+    <div id="hud-left">
+      <div class="hud-box">
+        <div>HP</div>
+        <div id="health-bar-outer"><div id="health-bar-inner" style="width:100%"></div></div>
+      </div>
+      <div class="hud-box" id="score-display">Score: 0</div>
+    </div>
+    <div id="hud-right">
+      <div class="hud-box" id="wave-display">Wave 1 / 10</div>
+      <div class="hud-box" id="enemies-display">Enemies: 0</div>
+    </div>
+  </div>
+  <div id="music-indicator" class="hidden">
+    <span class="note">♪</span>
+    <span id="music-mood">calm</span>
+  </div>
+</div>
+
+<div id="wave-announce"></div>
+
+<div id="start-screen">
+  <h1>SHADOW SIEGE</h1>
+  <div class="subtitle">WAVE SURVIVAL</div>
+  <button class="btn" id="start-btn">START GAME</button>
+  <div class="controls-info">
+    WASD / Arrow Keys — Move<br>
+    Mouse — Aim & Shoot<br>
+    Survive 10 waves to win
+  </div>
+</div>
+
+<div id="game-over-screen" class="hidden">
+  <h1>DEFEATED</h1>
+  <div class="stats" id="go-stats"></div>
+  <button class="btn" id="retry-btn">TRY AGAIN</button>
+</div>
+
+<div id="victory-screen" class="hidden">
+  <h1>VICTORY</h1>
+  <div class="stats" id="v-stats"></div>
+  <button class="btn" id="replay-btn">PLAY AGAIN</button>
+</div>
+
+<script>
+// ==================== AUDIO ENGINE ====================
+class MusicEngine {
+  constructor() {
+    this.ctx = null;
+    this.currentMood = null;
+    this.targetMood = null;
+    this.masterGain = null;
+    this.layers = {};
+    this.active = false;
+    this.crossfadeDuration = 2;
+  }
+
+  init() {
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = 0.35;
+
+    // Create a compressor for cleaner mix
+    this.compressor = this.ctx.createDynamicsCompressor();
+    this.compressor.threshold.value = -20;
+    this.compressor.knee.value = 10;
+    this.compressor.ratio.value = 4;
+    this.masterGain.connect(this.compressor);
+    this.compressor.connect(this.ctx.destination);
+
+    // Create layers for each mood
+    this.layers.calm = this.createCalmLayer();
+    this.layers.tense = this.createTenseLayer();
+    this.layers.battle = this.createBattleLayer();
+    this.layers.victory = this.createVictoryLayer();
+
+    this.active = true;
+  }
+
+  createCalmLayer() {
+    const layer = { gain: this.ctx.createGain(), oscs: [], intervals: [] };
+    layer.gain.gain.value = 0;
+    layer.gain.connect(this.masterGain);
+
+    // Pad chord: Am (A2, C3, E3)
+    const padFreqs = [110, 130.81, 164.81];
+    padFreqs.forEach(f => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.12;
+      osc.connect(g);
+      g.connect(layer.gain);
+      osc.start();
+      layer.oscs.push({ osc, gain: g });
+    });
+
+    // Slow arpeggio
+    const arpNotes = [220, 261.63, 329.63, 392, 329.63, 261.63];
+    let arpIdx = 0;
+    const arpOsc = this.ctx.createOscillator();
+    arpOsc.type = 'triangle';
+    arpOsc.frequency.value = arpNotes[0];
+    const arpGain = this.ctx.createGain();
+    arpGain.gain.value = 0.06;
+
+    // Add reverb-like delay
+    const delay = this.ctx.createDelay(0.5);
+    delay.delayTime.value = 0.3;
+    const fb = this.ctx.createGain();
+    fb.gain.value = 0.3;
+    arpOsc.connect(arpGain);
+    arpGain.connect(layer.gain);
+    arpGain.connect(delay);
+    delay.connect(fb);
+    fb.connect(delay);
+    fb.connect(layer.gain);
+    arpOsc.start();
+    layer.oscs.push({ osc: arpOsc, gain: arpGain });
+
+    const interval = setInterval(() => {
+      if (!this.active) return;
+      arpIdx = (arpIdx + 1) % arpNotes.length;
+      arpOsc.frequency.setTargetAtTime(arpNotes[arpIdx], this.ctx.currentTime, 0.05);
+    }, 800);
+    layer.intervals.push(interval);
+
+    return layer;
+  }
+
+  createTenseLayer() {
+    const layer = { gain: this.ctx.createGain(), oscs: [], intervals: [] };
+    layer.gain.gain.value = 0;
+    layer.gain.connect(this.masterGain);
+
+    // Low drone: D2
+    const drone = this.ctx.createOscillator();
+    drone.type = 'sawtooth';
+    drone.frequency.value = 73.42;
+    const droneG = this.ctx.createGain();
+    droneG.gain.value = 0.08;
+    // Low-pass filter
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 200;
+    drone.connect(lpf);
+    lpf.connect(droneG);
+    droneG.connect(layer.gain);
+    drone.start();
+    layer.oscs.push({ osc: drone, gain: droneG });
+
+    // Pulsing sub bass
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.value = 55;
+    const subG = this.ctx.createGain();
+    subG.gain.value = 0.15;
+    sub.connect(subG);
+    subG.connect(layer.gain);
+    sub.start();
+    layer.oscs.push({ osc: sub, gain: subG });
+
+    // Pulse the sub
+    const pulseInterval = setInterval(() => {
+      if (!this.active) return;
+      const t = this.ctx.currentTime;
+      subG.gain.setValueAtTime(0.15, t);
+      subG.gain.linearRampToValueAtTime(0.02, t + 0.3);
+      subG.gain.linearRampToValueAtTime(0.15, t + 0.5);
+    }, 500);
+    layer.intervals.push(pulseInterval);
+
+    // Dissonant high notes
+    const highOsc = this.ctx.createOscillator();
+    highOsc.type = 'sine';
+    highOsc.frequency.value = 440;
+    const highG = this.ctx.createGain();
+    highG.gain.value = 0.03;
+    highOsc.connect(highG);
+    highG.connect(layer.gain);
+    highOsc.start();
+    layer.oscs.push({ osc: highOsc, gain: highG });
+
+    // Shift between dissonant intervals
+    const tenseNotes = [440, 466.16, 415.3, 493.88];
+    let tIdx = 0;
+    const tenseInterval = setInterval(() => {
+      if (!this.active) return;
+      tIdx = (tIdx + 1) % tenseNotes.length;
+      highOsc.frequency.setTargetAtTime(tenseNotes[tIdx], this.ctx.currentTime, 0.1);
+    }, 600);
+    layer.intervals.push(tenseInterval);
+
+    return layer;
+  }
+
+  createBattleLayer() {
+    const layer = { gain: this.ctx.createGain(), oscs: [], intervals: [] };
+    layer.gain.gain.value = 0;
+    layer.gain.connect(this.masterGain);
+
+    // Heavy bass riff
+    const bassOsc = this.ctx.createOscillator();
+    bassOsc.type = 'sawtooth';
+    bassOsc.frequency.value = 55;
+    const bassG = this.ctx.createGain();
+    bassG.gain.value = 0.1;
+    const bassLpf = this.ctx.createBiquadFilter();
+    bassLpf.type = 'lowpass';
+    bassLpf.frequency.value = 300;
+    bassOsc.connect(bassLpf);
+    bassLpf.connect(bassG);
+    bassG.connect(layer.gain);
+    bassOsc.start();
+    layer.oscs.push({ osc: bassOsc, gain: bassG });
+
+    // Driving rhythm
+    const bassRiff = [55, 65.41, 55, 73.42, 55, 82.41, 73.42, 65.41];
+    let riffIdx = 0;
+    const riffInterval = setInterval(() => {
+      if (!this.active) return;
+      riffIdx = (riffIdx + 1) % bassRiff.length;
+      const t = this.ctx.currentTime;
+      bassOsc.frequency.setValueAtTime(bassRiff[riffIdx], t);
+      bassG.gain.setValueAtTime(0.12, t);
+      bassG.gain.linearRampToValueAtTime(0.04, t + 0.12);
+    }, 150);
+    layer.intervals.push(riffInterval);
+
+    // Distorted power chord
+    const pwrOsc1 = this.ctx.createOscillator();
+    pwrOsc1.type = 'square';
+    pwrOsc1.frequency.value = 110;
+    const pwrOsc2 = this.ctx.createOscillator();
+    pwrOsc2.type = 'square';
+    pwrOsc2.frequency.value = 165;
+    const pwrG = this.ctx.createGain();
+    pwrG.gain.value = 0.04;
+    const dist = this.ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 256 - 1;
+      curve[i] = Math.tanh(x * 3);
+    }
+    dist.curve = curve;
+    pwrOsc1.connect(dist);
+    pwrOsc2.connect(dist);
+    dist.connect(pwrG);
+    pwrG.connect(layer.gain);
+    pwrOsc1.start();
+    pwrOsc2.start();
+    layer.oscs.push({ osc: pwrOsc1, gain: pwrG });
+    layer.oscs.push({ osc: pwrOsc2, gain: pwrG });
+
+    // Snare-like noise hits
+    const noiseInterval = setInterval(() => {
+      if (!this.active) return;
+      this.playNoiseBurst(layer.gain, 0.06, 0.08);
+    }, 300);
+    layer.intervals.push(noiseInterval);
+
+    // Kick pattern
+    const kickInterval = setInterval(() => {
+      if (!this.active) return;
+      this.playKick(layer.gain, 0.15);
+    }, 300);
+    layer.intervals.push(kickInterval);
+
+    return layer;
+  }
+
+  createVictoryLayer() {
+    const layer = { gain: this.ctx.createGain(), oscs: [], intervals: [] };
+    layer.gain.gain.value = 0;
+    layer.gain.connect(this.masterGain);
+
+    // Major chord: C major (C4, E4, G4, C5)
+    const chordFreqs = [261.63, 329.63, 392, 523.25];
+    chordFreqs.forEach(f => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.08;
+      osc.connect(g);
+      g.connect(layer.gain);
+      osc.start();
+      layer.oscs.push({ osc, gain: g });
+    });
+
+    // Triumphant fanfare arpeggio
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 783.99, 659.25, 523.25, 392];
+    let fIdx = 0;
+    const fanOsc = this.ctx.createOscillator();
+    fanOsc.type = 'triangle';
+    fanOsc.frequency.value = fanfare[0];
+    const fanG = this.ctx.createGain();
+    fanG.gain.value = 0.07;
+    fanOsc.connect(fanG);
+    fanG.connect(layer.gain);
+    fanOsc.start();
+    layer.oscs.push({ osc: fanOsc, gain: fanG });
+
+    const fanInterval = setInterval(() => {
+      if (!this.active) return;
+      fIdx = (fIdx + 1) % fanfare.length;
+      const t = this.ctx.currentTime;
+      fanOsc.frequency.setValueAtTime(fanfare[fIdx], t);
+      fanG.gain.setValueAtTime(0.09, t);
+      fanG.gain.linearRampToValueAtTime(0.04, t + 0.2);
+    }, 250);
+    layer.intervals.push(fanInterval);
+
+    // Shimmering high pad
+    const shimmer = this.ctx.createOscillator();
+    shimmer.type = 'sine';
+    shimmer.frequency.value = 1046.5;
+    const shimG = this.ctx.createGain();
+    shimG.gain.value = 0.03;
+    shimmer.connect(shimG);
+    shimG.connect(layer.gain);
+    shimmer.start();
+    layer.oscs.push({ osc: shimmer, gain: shimG });
+
+    // Gentle LFO on shimmer
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 4;
+    const lfoG = this.ctx.createGain();
+    lfoG.gain.value = 20;
+    lfo.connect(lfoG);
+    lfoG.connect(shimmer.frequency);
+    lfo.start();
+    layer.oscs.push({ osc: lfo, gain: lfoG });
+
+    return layer;
+  }
+
+  playNoiseBurst(dest, vol, dur) {
+    const bufSize = this.ctx.sampleRate * dur;
+    const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, this.ctx.currentTime);
+    g.gain.linearRampToValueAtTime(0, this.ctx.currentTime + dur);
+    const hpf = this.ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = 2000;
+    src.connect(hpf);
+    hpf.connect(g);
+    g.connect(dest);
+    src.start();
+  }
+
+  playKick(dest, vol) {
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    const g = this.ctx.createGain();
+    const t = this.ctx.currentTime;
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(30, t + 0.1);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.linearRampToValueAtTime(0, t + 0.15);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.15);
+  }
+
+  setMood(mood) {
+    if (!this.ctx || mood === this.currentMood) return;
+    const t = this.ctx.currentTime;
+    const dur = this.crossfadeDuration;
+
+    // Fade out current layers
+    Object.keys(this.layers).forEach(key => {
+      const layer = this.layers[key];
+      if (key === mood) {
+        layer.gain.gain.cancelScheduledValues(t);
+        layer.gain.gain.setValueAtTime(layer.gain.gain.value, t);
+        layer.gain.gain.linearRampToValueAtTime(1, t + dur);
+      } else {
+        layer.gain.gain.cancelScheduledValues(t);
+        layer.gain.gain.setValueAtTime(layer.gain.gain.value, t);
+        layer.gain.gain.linearRampToValueAtTime(0, t + dur);
+      }
+    });
+
+    this.currentMood = mood;
+    document.getElementById('music-mood').textContent = mood;
+  }
+
+  stop() {
+    this.active = false;
+    Object.values(this.layers).forEach(layer => {
+      layer.intervals.forEach(i => clearInterval(i));
+      layer.oscs.forEach(o => { try { o.osc.stop(); } catch(e) {} });
+    });
+    if (this.ctx) this.ctx.close();
+  }
+}
+
+// ==================== PARTICLES ====================
+class ParticleSystem {
+  constructor() { this.particles = []; }
+
+  emit(x, y, count, color, speed, life) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = speed * (0.5 + Math.random());
+      this.particles.push({
+        x, y, vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd,
+        life, maxLife: life, color, size: 2 + Math.random() * 3
+      });
+    }
+  }
+
+  update(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.life <= 0) this.particles.splice(i, 1);
+    }
+  }
+
+  draw(ctx) {
+    this.particles.forEach(p => {
+      const alpha = p.life / p.maxLife;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ==================== STAR FIELD ====================
+class StarField {
+  constructor(w, h) {
+    this.stars = [];
+    for (let i = 0; i < 150; i++) {
+      this.stars.push({
+        x: Math.random() * w, y: Math.random() * h,
+        size: Math.random() * 2, speed: 0.2 + Math.random() * 0.5,
+        brightness: 0.3 + Math.random() * 0.7
+      });
+    }
+  }
+
+  update(dt, w, h) {
+    this.stars.forEach(s => {
+      s.y += s.speed * dt * 20;
+      if (s.y > h) { s.y = 0; s.x = Math.random() * w; }
+    });
+  }
+
+  draw(ctx) {
+    this.stars.forEach(s => {
+      ctx.globalAlpha = s.brightness * (0.5 + 0.5 * Math.sin(Date.now() * 0.001 * s.speed));
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ==================== GAME ====================
+class Game {
+  constructor() {
+    this.canvas = document.getElementById('game-canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+
+    this.music = new MusicEngine();
+    this.particles = new ParticleSystem();
+    this.starField = new StarField(this.canvas.width, this.canvas.height);
+
+    this.keys = {};
+    this.mouse = { x: 0, y: 0, down: false };
+
+    window.addEventListener('keydown', e => { this.keys[e.key.toLowerCase()] = true; e.preventDefault(); });
+    window.addEventListener('keyup', e => { this.keys[e.key.toLowerCase()] = false; });
+    this.canvas.addEventListener('mousemove', e => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; });
+    this.canvas.addEventListener('mousedown', e => { this.mouse.down = true; });
+    this.canvas.addEventListener('mouseup', e => { this.mouse.down = false; });
+
+    // Prevent context menu
+    this.canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    this.state = 'menu'; // menu, playing, gameover, victory
+    this.lastTime = 0;
+    this.shootCooldown = 0;
+    this.shootRate = 0.15;
+
+    // UI refs
+    this.hud = document.getElementById('hud');
+    this.musicIndicator = document.getElementById('music-indicator');
+    this.startScreen = document.getElementById('start-screen');
+    this.gameOverScreen = document.getElementById('game-over-screen');
+    this.victoryScreen = document.getElementById('victory-screen');
+    this.waveAnnounce = document.getElementById('wave-announce');
+
+    document.getElementById('start-btn').addEventListener('click', () => this.startGame());
+    document.getElementById('retry-btn').addEventListener('click', () => this.startGame());
+    document.getElementById('replay-btn').addEventListener('click', () => this.startGame());
+
+    this.loop(0);
+  }
+
+  resize() {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+  }
+
+  startGame() {
+    if (!this.music.ctx) this.music.init();
+
+    this.player = {
+      x: this.canvas.width / 2, y: this.canvas.height / 2,
+      size: 16, speed: 320, hp: 150, maxHp: 150, angle: 0,
+      invincible: 0
+    };
+    this.bullets = [];
+    this.enemies = [];
+    this.pickups = [];
+    this.score = 0;
+    this.wave = 0;
+    this.maxWaves = 10;
+    this.waveTimer = 0;
+    this.waveDelay = 3;
+    this.waveActive = false;
+    this.enemiesToSpawn = 0;
+    this.spawnTimer = 0;
+    this.totalKills = 0;
+
+    this.state = 'playing';
+    this.startScreen.classList.add('hidden');
+    this.gameOverScreen.classList.add('hidden');
+    this.victoryScreen.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    this.musicIndicator.classList.remove('hidden');
+
+    this.music.setMood('calm');
+    this.nextWave();
+  }
+
+  nextWave() {
+    this.wave++;
+    if (this.wave > this.maxWaves) {
+      this.victory();
+      return;
+    }
+
+    this.waveActive = true;
+    this.enemiesToSpawn = 2 + this.wave;
+    this.spawnTimer = 0;
+
+    // Announce wave
+    this.waveAnnounce.textContent = `WAVE ${this.wave}`;
+    this.waveAnnounce.style.opacity = '1';
+    setTimeout(() => { this.waveAnnounce.style.opacity = '0'; }, 2000);
+
+    document.getElementById('wave-display').textContent = `Wave ${this.wave} / ${this.maxWaves}`;
+  }
+
+  spawnEnemy() {
+    const w = this.canvas.width, h = this.canvas.height;
+    const side = Math.floor(Math.random() * 4);
+    let x, y;
+    if (side === 0) { x = -30; y = Math.random() * h; }
+    else if (side === 1) { x = w + 30; y = Math.random() * h; }
+    else if (side === 2) { x = Math.random() * w; y = -30; }
+    else { x = Math.random() * w; y = h + 30; }
+
+    const types = ['basic', 'fast', 'tank'];
+    let type = 'basic';
+    if (this.wave >= 3) type = types[Math.floor(Math.random() * 2)];
+    if (this.wave >= 5) type = types[Math.floor(Math.random() * 3)];
+
+    const enemy = { x, y, type, angle: 0 };
+    if (type === 'basic') {
+      enemy.speed = 60 + this.wave * 8;
+      enemy.hp = 2; enemy.maxHp = 2;
+      enemy.size = 14; enemy.color = '#ff4466';
+      enemy.damage = 8; enemy.score = 10;
+    } else if (type === 'fast') {
+      enemy.speed = 120 + this.wave * 8;
+      enemy.hp = 1; enemy.maxHp = 1;
+      enemy.size = 10; enemy.color = '#ffaa33';
+      enemy.damage = 6; enemy.score = 15;
+    } else {
+      enemy.speed = 40 + this.wave * 4;
+      enemy.hp = 4 + Math.floor(this.wave / 2);
+      enemy.maxHp = enemy.hp;
+      enemy.size = 22; enemy.color = '#aa44ff';
+      enemy.damage = 15; enemy.score = 30;
+    }
+
+    this.enemies.push(enemy);
+  }
+
+  gameOver() {
+    this.state = 'gameover';
+    this.hud.classList.add('hidden');
+    this.musicIndicator.classList.add('hidden');
+    this.gameOverScreen.classList.remove('hidden');
+    document.getElementById('go-stats').textContent =
+      `Score: ${this.score}  |  Wave: ${this.wave}  |  Kills: ${this.totalKills}`;
+    this.music.setMood('calm');
+  }
+
+  victory() {
+    this.state = 'victory';
+    this.hud.classList.add('hidden');
+    this.musicIndicator.classList.add('hidden');
+    this.victoryScreen.classList.remove('hidden');
+    document.getElementById('v-stats').textContent =
+      `Score: ${this.score}  |  Kills: ${this.totalKills}`;
+    this.music.setMood('victory');
+  }
+
+  updateMusic() {
+    if (this.state !== 'playing') return;
+    const enemyCount = this.enemies.length;
+    const hpPct = this.player.hp / this.player.maxHp;
+
+    if (enemyCount === 0 && this.enemiesToSpawn === 0) {
+      this.music.setMood('calm');
+    } else if (enemyCount >= 8 || hpPct < 0.3) {
+      this.music.setMood('battle');
+    } else if (enemyCount >= 3 || hpPct < 0.6) {
+      this.music.setMood('tense');
+    } else {
+      this.music.setMood('calm');
+    }
+  }
+
+  update(dt) {
+    if (this.state !== 'playing') return;
+
+    const p = this.player;
+    const w = this.canvas.width, h = this.canvas.height;
+
+    // Player movement
+    let dx = 0, dy = 0;
+    if (this.keys['w'] || this.keys['arrowup']) dy -= 1;
+    if (this.keys['s'] || this.keys['arrowdown']) dy += 1;
+    if (this.keys['a'] || this.keys['arrowleft']) dx -= 1;
+    if (this.keys['d'] || this.keys['arrowright']) dx += 1;
+    if (dx || dy) {
+      const len = Math.sqrt(dx * dx + dy * dy);
+      p.x += (dx / len) * p.speed * dt;
+      p.y += (dy / len) * p.speed * dt;
+    }
+    p.x = Math.max(p.size, Math.min(w - p.size, p.x));
+    p.y = Math.max(p.size, Math.min(h - p.size, p.y));
+    p.angle = Math.atan2(this.mouse.y - p.y, this.mouse.x - p.x);
+    if (p.invincible > 0) p.invincible -= dt;
+
+    // Shooting
+    this.shootCooldown -= dt;
+    if (this.mouse.down && this.shootCooldown <= 0) {
+      this.shootCooldown = this.shootRate;
+      const bx = Math.cos(p.angle) * 12;
+      const by = Math.sin(p.angle) * 12;
+      this.bullets.push({
+        x: p.x + bx * 2, y: p.y + by * 2,
+        vx: bx * 70, vy: by * 70,
+        life: 1.5, size: 4, damage: 1
+      });
+      // Muzzle flash
+      this.particles.emit(p.x + bx * 3, p.y + by * 3, 3, '#ffdd66', 80, 0.2);
+    }
+
+    // Update bullets
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.x += b.vx * dt; b.y += b.vy * dt;
+      b.life -= dt;
+      if (b.life <= 0 || b.x < -10 || b.x > w + 10 || b.y < -10 || b.y > h + 10) {
+        this.bullets.splice(i, 1);
+      }
+    }
+
+    // Spawn enemies
+    if (this.enemiesToSpawn > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnEnemy();
+        this.enemiesToSpawn--;
+        this.spawnTimer = 1.0 - this.wave * 0.05;
+      }
+    }
+
+    // Update enemies
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      const edx = p.x - e.x, edy = p.y - e.y;
+      const elen = Math.sqrt(edx * edx + edy * edy);
+      e.angle = Math.atan2(edy, edx);
+      if (elen > 0) {
+        e.x += (edx / elen) * e.speed * dt;
+        e.y += (edy / elen) * e.speed * dt;
+      }
+
+      // Enemy-player collision
+      if (elen < p.size + e.size && p.invincible <= 0) {
+        p.hp -= e.damage;
+        p.invincible = 0.5;
+        this.particles.emit(p.x, p.y, 10, '#ff4444', 150, 0.4);
+        if (p.hp <= 0) { this.gameOver(); return; }
+      }
+
+      // Bullet-enemy collision
+      for (let j = this.bullets.length - 1; j >= 0; j--) {
+        const b = this.bullets[j];
+        const bdx = b.x - e.x, bdy = b.y - e.y;
+        if (Math.sqrt(bdx * bdx + bdy * bdy) < e.size + b.size) {
+          e.hp -= b.damage;
+          this.bullets.splice(j, 1);
+          this.particles.emit(b.x, b.y, 5, e.color, 100, 0.3);
+          if (e.hp <= 0) {
+            this.particles.emit(e.x, e.y, 15, e.color, 200, 0.5);
+            this.score += e.score;
+            this.totalKills++;
+            // Health pickup chance
+            if (Math.random() < 0.3) {
+              this.pickups.push({ x: e.x, y: e.y, type: 'hp', life: 8, size: 8 });
+            }
+            this.enemies.splice(i, 1);
+            break;
+          }
+        }
+      }
+    }
+
+    // Update pickups
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.life -= dt;
+      if (pk.life <= 0) { this.pickups.splice(i, 1); continue; }
+      const pdx = p.x - pk.x, pdy = p.y - pk.y;
+      if (Math.sqrt(pdx * pdx + pdy * pdy) < p.size + pk.size) {
+        if (pk.type === 'hp') {
+          p.hp = Math.min(p.maxHp, p.hp + 20);
+          this.particles.emit(pk.x, pk.y, 8, '#44ff66', 100, 0.4);
+        }
+        this.pickups.splice(i, 1);
+      }
+    }
+
+    // Wave complete check
+    if (this.waveActive && this.enemies.length === 0 && this.enemiesToSpawn === 0) {
+      this.waveActive = false;
+      this.waveTimer = this.waveDelay;
+    }
+
+    if (!this.waveActive) {
+      this.waveTimer -= dt;
+      if (this.waveTimer <= 0) this.nextWave();
+    }
+
+    this.particles.update(dt);
+    this.starField.update(dt, w, h);
+    this.updateMusic();
+
+    // Update HUD
+    document.getElementById('health-bar-inner').style.width = `${(p.hp / p.maxHp) * 100}%`;
+    document.getElementById('score-display').textContent = `Score: ${this.score}`;
+    document.getElementById('enemies-display').textContent = `Enemies: ${this.enemies.length}`;
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    const w = this.canvas.width, h = this.canvas.height;
+
+    // Clear
+    ctx.fillStyle = '#0a0a0f';
+    ctx.fillRect(0, 0, w, h);
+
+    this.starField.draw(ctx);
+
+    if (this.state !== 'playing' && this.state !== 'victory') return;
+
+    const p = this.player;
+
+    // Grid floor effect
+    ctx.strokeStyle = 'rgba(124, 111, 224, 0.05)';
+    ctx.lineWidth = 1;
+    const gridSize = 60;
+    for (let x = 0; x < w; x += gridSize) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (let y = 0; y < h; y += gridSize) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+
+    // Draw pickups
+    this.pickups.forEach(pk => {
+      const pulse = 0.8 + 0.2 * Math.sin(Date.now() * 0.005);
+      ctx.globalAlpha = pk.life < 2 ? pk.life / 2 : 1;
+      ctx.fillStyle = '#44ff66';
+      ctx.beginPath();
+      ctx.arc(pk.x, pk.y, pk.size * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('+', pk.x, pk.y + 4);
+      ctx.globalAlpha = 1;
+    });
+
+    // Draw bullets
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = '#ffdd66';
+    this.bullets.forEach(b => {
+      ctx.fillStyle = '#ffdd66';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.shadowBlur = 0;
+
+    // Draw enemies
+    this.enemies.forEach(e => {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.angle);
+
+      // Body
+      ctx.fillStyle = e.color;
+      if (e.type === 'basic') {
+        ctx.beginPath();
+        ctx.moveTo(e.size, 0);
+        ctx.lineTo(-e.size * 0.7, -e.size * 0.7);
+        ctx.lineTo(-e.size * 0.4, 0);
+        ctx.lineTo(-e.size * 0.7, e.size * 0.7);
+        ctx.closePath();
+        ctx.fill();
+      } else if (e.type === 'fast') {
+        ctx.beginPath();
+        ctx.moveTo(e.size, 0);
+        ctx.lineTo(-e.size, -e.size * 0.5);
+        ctx.lineTo(-e.size * 0.5, 0);
+        ctx.lineTo(-e.size, e.size * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillRect(-e.size, -e.size, e.size * 2, e.size * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(-e.size * 0.6, -e.size * 0.6, e.size * 1.2, e.size * 1.2);
+      }
+
+      ctx.restore();
+
+      // HP bar for tanks
+      if (e.type === 'tank' && e.hp < e.maxHp) {
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(e.x - e.size, e.y - e.size - 8, e.size * 2, 4);
+        ctx.fillStyle = e.color;
+        ctx.fillRect(e.x - e.size, e.y - e.size - 8, (e.hp / e.maxHp) * e.size * 2, 4);
+      }
+    });
+
+    // Draw player
+    if (p.invincible > 0 && Math.floor(p.invincible * 10) % 2) {
+      ctx.globalAlpha = 0.4;
+    }
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+
+    // Ship body
+    ctx.fillStyle = '#7c6fe0';
+    ctx.beginPath();
+    ctx.moveTo(p.size * 1.2, 0);
+    ctx.lineTo(-p.size * 0.8, -p.size * 0.8);
+    ctx.lineTo(-p.size * 0.3, 0);
+    ctx.lineTo(-p.size * 0.8, p.size * 0.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Engine glow
+    ctx.fillStyle = '#44aaff';
+    ctx.beginPath();
+    ctx.arc(-p.size * 0.5, 0, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // Glow around player
+    const grd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 40);
+    grd.addColorStop(0, 'rgba(124, 111, 224, 0.15)');
+    grd.addColorStop(1, 'rgba(124, 111, 224, 0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 40, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Particles
+    this.particles.draw(ctx);
+
+    // Crosshair
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    const mx = this.mouse.x, my = this.mouse.y;
+    ctx.beginPath();
+    ctx.arc(mx, my, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(mx - 18, my); ctx.lineTo(mx - 8, my);
+    ctx.moveTo(mx + 8, my); ctx.lineTo(mx + 18, my);
+    ctx.moveTo(mx, my - 18); ctx.lineTo(mx, my - 8);
+    ctx.moveTo(mx, my + 8); ctx.lineTo(mx, my + 18);
+    ctx.stroke();
+  }
+
+  loop(time) {
+    const dt = Math.min((time - this.lastTime) / 1000, 0.05);
+    this.lastTime = time;
+
+    this.update(dt);
+    this.draw();
+
+    requestAnimationFrame(t => this.loop(t));
+  }
+}
+
+// Start
+const game = new Game();
+</script>
+</body>
+</html>
